@@ -15,13 +15,15 @@ class HistoryCard(tk.Frame):
                  entry: Dict[str, Any],
                  on_copy: Callable[[str], None],
                  on_pin: Callable[[str], None],
-                 on_delete: Callable[[str], None]):
+                 on_delete: Callable[[str], None],
+                 on_cleanup: Optional[Callable[[str], None]] = None):
         super().__init__(parent, bg=styles.colors.bg_card, padx=16, pady=14)
         self.styles = styles
         self.entry = entry
         self.on_copy = on_copy
         self.on_pin = on_pin
         self.on_delete = on_delete
+        self.on_cleanup = on_cleanup
         self._photo_image = None
         
         self._create_widgets()
@@ -57,6 +59,15 @@ class HistoryCard(tk.Frame):
         )
         self._time_label.pack(side=tk.RIGHT)
         
+        content = self.entry.get("content")
+        if self.on_cleanup and self.entry.get("type") in ("text", "link", "code") and isinstance(content, str):
+            self._cleanup_btn = tk.Button(
+                self._header, text="清理文本", font=self._get_font(12), command=lambda: self.on_cleanup(content),
+                bg=self.styles.colors.bg_secondary, fg=self.styles.colors.accent,
+                relief="flat", cursor="hand2", padx=6, pady=2
+            )
+            self._cleanup_btn.pack(side=tk.LEFT, padx=8)
+
         self._content_frame = tk.Frame(self, bg=self.styles.colors.bg_card)
         self._content_frame.pack(fill=tk.X, pady=(10, 0))
         
@@ -252,6 +263,9 @@ class HistoryCard(tk.Frame):
                 fg=self.styles.colors.text_secondary
             )
         
+        if hasattr(self, "_cleanup_btn"):
+            self._cleanup_btn.configure(font=self._get_font(12), bg=self.styles.colors.bg_secondary,
+                                        fg=self.styles.colors.accent)
         self._copy_btn.configure(
             font=self._get_font(12),
             bg=self.styles.colors.bg_secondary,
