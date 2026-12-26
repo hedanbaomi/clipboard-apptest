@@ -613,6 +613,8 @@ class ClipboardMonitor:
         self.interval = interval / 1000.0
         self._running = False
         self._thread: Optional[threading.Thread] = None
+        self._cache_lock = threading.Lock()
+        self._write_version = 0
         self._last_content: str = ""
         self._last_change_count: int = 0
         self._consecutive_failures: int = 0
@@ -651,6 +653,24 @@ class ClipboardMonitor:
         else:
             return content.text
 
+    def _read_content(self):
+        # Backend reads can block. Only publish a snapshot if no copy overtook it.
+        with self._cache_lock:
+            version, previous = self._write_version, self._last_content
+        content = self._backend.get_content()
+        if not content:
+            return None, False
+        value = self._content_to_string(content)
+        with self._cache_lock:
+            writes = self._write_version - version
+            if writes == 0:
+                self._last_content = value
+                changed = value != previous
+            else:
+                # A single intervening write still lets us identify a distinct external item.
+                changed = writes == 1 and value not in (previous, self._last_content)
+        return content, changed
+
     def _monitor_loop(self):
         logger.info("Clipboard monitor loop started")
         while self._running:
@@ -663,14 +683,12 @@ class ClipboardMonitor:
                         time.sleep(self.DEBOUNCE_SECONDS)
                         current_count = self._get_change_count()
 
-                    content = self._backend.get_content()
+                    content, changed = self._read_content()
                     if content:
                         self._consecutive_failures = 0
                         self._last_change_count = current_count
                         self._last_change_time = now
-                        content_str = self._content_to_string(content)
-                        if content_str != self._last_content:
-                            self._last_content = content_str
+                        if changed and self._running:
                             logger.info(f"Clipboard changed: {content.content_type}")
                             self.on_change(content)
                     else:
@@ -694,8 +712,7 @@ class ClipboardMonitor:
 
         self._running = True
         self._last_change_count = self._get_change_count()
-        content = self._backend.get_content()
-        self._last_content = self._content_to_string(content) if content else ""
+        self._read_content()
 
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
@@ -704,26 +721,35 @@ class ClipboardMonitor:
     def stop(self):
         self._running = False
         if self._thread:
-            self._thread.join(timeout=1.0)
+            if self._thread is not threading.current_thread():
+                self._thread.join(timeout=1.0)
             self._thread = None
         logger.info("Clipboard monitor stopped")
 
-    def set_clipboard(self, content):
+    def set_clipboard(self, content, *, plain_text: bool = False) -> bool:
         try:
             if isinstance(content, ClipboardData):
-                self._backend.set_content(content)
-                self._last_content = self._content_to_string(content)
+                data = content
+                text = self._content_to_string(data)
             else:
                 text = str(content)
                 data = ClipboardData(content_type="text", text=text)
-                if is_windows() and self._is_file_path(text):
+                if not plain_text and is_windows() and self._is_file_path(text):
                     files = self._get_file_paths(text)
                     if files:
                         data = ClipboardData(content_type="file", files=files, text=text)
-                self._backend.set_content(data)
+            with self._cache_lock:
+                if plain_text:
+                    # Never convert a cleaned list of existing paths to file objects.
+                    pyperclip.copy(text)
+                elif not self._backend.set_content(data):
+                    return False
                 self._last_content = text
+                self._write_version += 1
+            return True
         except Exception as e:
             logger.error(f"Error setting clipboard: {e}", exc_info=True)
+            return False
 
     def _is_file_path(self, content: str) -> bool:
         if not content:

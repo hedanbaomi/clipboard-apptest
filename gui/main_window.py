@@ -10,6 +10,7 @@ from gui.styles import AppleStyles, get_system_font
 from gui.components.search_bar import SearchBar
 from gui.components.category_tabs import CategoryTabs
 from gui.components.history_card import HistoryCard
+from gui.components.cleanup_dialog import CleanupDialog
 from gui.components.action_bar import ActionBar
 from utils.content_type import ContentType
 from utils.platform_utils import is_macos
@@ -217,24 +218,32 @@ class MainWindow:
                 entry,
                 on_copy=self._copy_to_clipboard,
                 on_pin=self._toggle_pin,
-                on_delete=self._delete_entry
+                on_delete=self._delete_entry,
+                on_cleanup=self._show_cleanup
             )
             card.pack(fill=tk.X, padx=self.styles.spacing["md"], pady=self.styles.spacing["xs"])
             self._cards.append(card)
         
         self._root.after(100, self._update_cards_wraplength)
     
+    def _show_cleanup(self, source: str):
+        CleanupDialog(self._root, self.styles, source, self._copy_cleaned_text)
+
+    def _copy_cleaned_text(self, text: str) -> bool:
+        if not self.clipboard_monitor.set_clipboard(text, plain_text=True):
+            return False
+        self._show_toast("已复制清理后的文本")
+        return True
+
     def _copy_to_clipboard(self, entry_id: str):
         clipboard_data = self.storage.get_clipboard_data(entry_id)
-        if clipboard_data:
-            self.clipboard_monitor.set_clipboard(clipboard_data)
-            self._show_toast("已复制到剪切板")
-        else:
+        if not clipboard_data:
             entry = self.storage.get_by_id(entry_id)
-            if entry:
-                content = entry.get("content", "")
-                self.clipboard_monitor.set_clipboard(content)
-                self._show_toast("已复制到剪切板")
+            if not entry:
+                return
+            clipboard_data = entry.get("content", "")
+        copied = self.clipboard_monitor.set_clipboard(clipboard_data)
+        self._show_toast("已复制到剪切板" if copied else "复制失败，请重试")
     
     def _toggle_pin(self, entry_id: str):
         pinned = self.storage.toggle_pin(entry_id)
