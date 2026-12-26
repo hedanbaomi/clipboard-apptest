@@ -164,6 +164,7 @@ class Storage:
         for entry in self._history:
             if entry["id"] == entry_id:
                 entry["pinned"] = not entry.get("pinned", False)
+                self._history.sort(key=lambda item: not item.get("pinned", False))
                 self._save()
                 return entry["pinned"]
         return False
